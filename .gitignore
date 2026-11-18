@@ -19,6 +19,7 @@ venv/
 # 微信/Node
 node_modules/
 weapp/miniprogram_npm/
+weapp/pkg*/
 ci/.private/
 *.key
 
