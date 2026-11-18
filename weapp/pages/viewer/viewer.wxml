@@ -1,0 +1,10 @@
+<view class="wrap">
+  <view class="stage" data-w="1" bindtap="tapImage">
+    <image wx:if="{{src}}" class="page" src="{{src ? '/' + src : ''}}" mode="aspectFit" />
+    <view wx:if="{{loading}}" class="loading">加载中…</view>
+  </view>
+  <view class="hud">
+    <view class="mode" bindtap="switchMode">{{mode === 'color' ? '上色' : '原图'}}</view>
+    <view class="pager">{{label}}</view>
+  </view>
+</view>

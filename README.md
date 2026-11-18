@@ -29,4 +29,25 @@ input/  （你自行准备的漫画页图，不入库）
 
 ## 用法
 
-（搭建中，随进度补充）
+```bash
+# 1) 拉官方免费章节（KADOKAWA ComicWalker web_trial，仅个人学习）
+venv/Scripts/python -I tools/fetch_kadocomi.py KC_005652_S input
+
+# 2) 批量上色（CPU ~10s/页；有 GPU 加 --gpu）
+venv/Scripts/python -I tools/colorize_batch.py
+
+# 3) 重点页精修（可选，需彩色参考图 + 能访问 HF Space）
+venv/Scripts/python -I tools/hf_refine.py input/chXX.png ref.jpg output/refined/chXX.png
+
+# 4) 打包进小程序分包（生成 weapp/data.js、app.json、pkg*）
+venv/Scripts/python -I tools/package_weapp.py
+
+# 5) 上传体验版（复用 outfit-scorer 密钥；同 AppID，注意会另开版本线）
+node ci/upload-miniprogram.js
+```
+
+## 分包说明
+
+主包只有代码；页面图按 ~1.7MB/分包切成 pkgNN（原图 + 上色对照各一张 760px JPEG），
+小程序启动后翻页时按需 `wx.loadSubpackage` 下载。
+
