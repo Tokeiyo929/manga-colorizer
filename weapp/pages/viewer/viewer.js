@@ -6,8 +6,8 @@ Page({
     idx: 0,
     mode: "color", // color | orig
     src: "",
-    pkgState: {}, // pkg -> loaded | loading
     loading: false,
+    error: "",
     label: "",
   },
 
@@ -21,62 +21,40 @@ Page({
     this.show(0);
   },
 
-  pkgOf(item) {
-    return item.pkg;
-  },
-
-  ensurePkg(pkg) {
-    return new Promise((resolve) => {
-      if (!pkg || this.data.pkgState[pkg] === "loaded") return resolve(true);
-      if (this.data.pkgState[pkg] === "loading") {
-        // 简单轮询等待（分包量小，下载很快）
-        const timer = setInterval(() => {
-          if (this.data.pkgState[pkg] !== "loading") {
-            clearInterval(timer);
-            resolve(this.data.pkgState[pkg] === "loaded");
-          }
-        }, 200);
-        return;
-      }
-      this.setData({ ["pkgState." + pkg]: "loading" });
-      wx.loadSubpackage({
-        name: pkg,
-        success: () => this.setData({ ["pkgState." + pkg]: "loaded" }, resolve(true)),
-        fail: () => {
-          wx.showToast({ title: "分包下载失败", icon: "none" });
-          this.setData({ ["pkgState." + pkg]: "failed" }, resolve(false));
-        },
-      });
-    });
-  },
-
   show(idx) {
     const item = this.data.pages[idx];
     if (!item) return;
-    this.setData({ loading: true, idx, label: idx + 1 + " / " + this.data.pages.length });
-    this.ensurePkg(item.pkg).then((ok) => {
-      if (!ok) { this.setData({ loading: false }); return; }
-      const src = item[this.data.mode];
-      // 预加载一帧再切换，避免闪白
-      wx.getImageInfo({
-        src: "/" + src,
-        success: () => this.setData({ src, loading: false }),
-        fail: () => this.setData({ src, loading: false }),
-      });
+    const src = item[this.data.mode];
+    this.setData({ loading: true, error: "", idx, label: idx + 1 + " / " + this.data.pages.length });
+    // 基础库 3.x 支持直接跨分包读图（自动触发分包下载）；
+    // wx.loadSubpackage 在 3.17 已移除，preDownloadSubpackage 参数不受支持，故不再显式预下载。
+    wx.getImageInfo({
+      src: "/" + src,
+      success: () => this.setData({ src, loading: false }),
+      fail: (e) =>
+        this.setData({
+          loading: false,
+          error: "图片读取失败（点此重试）: " + ((e && e.errMsg) || "?"),
+        }),
     });
   },
 
-  switchMode() {
-    const mode = this.data.mode === "color" ? "orig" : "color";
-    this.setData({ mode });
+  retry() {
     this.show(this.data.idx);
   },
 
-  tapImage(e) {
-    const w = e.currentTarget.dataset.w || 375;
-    const x = e.detail.x;
-    // 用窗口宽度三分区：左 1/3 上一页，右 2/3 下一页
-    if (x < wx.getSystemInfoSync().windowWidth / 3) this.prev();
+  switchMode() {
+    this.setData({ mode: this.data.mode === "color" ? "orig" : "color", error: "" });
+    this.show(this.data.idx);
+  },
+
+  onTouchEnd(e) {
+    if (e.changedTouches && e.changedTouches[0]) this._lastTapX = e.changedTouches[0].clientX;
+  },
+
+  tapImage() {
+    const width = wx.getSystemInfoSync().windowWidth;
+    if ((this._lastTapX || 0) < width / 3) this.prev();
     else this.next();
   },
 
