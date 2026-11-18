@@ -1,0 +1,26 @@
+# 漫画原稿与上色结果：只做个人学习，不入库
+input/
+output/
+refine/
+
+# 模型权重与大文件
+vendor/manga-colorization-v2/
+models/
+*.pth
+*.ckpt
+*.safetensors
+
+# Python
+__pycache__/
+venv/
+.venv/
+*.log
+
+# 微信/Node
+node_modules/
+weapp/miniprogram_npm/
+ci/.private/
+*.key
+
+# 微信开发者工具
+weapp/project.private.config.json
