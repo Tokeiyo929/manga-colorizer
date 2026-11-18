@@ -46,6 +46,36 @@
       "packages": [
         "pkg00"
       ]
+    },
+    "pkg00/viewer": {
+      "network": "all",
+      "packages": [
+        "pkg01"
+      ]
+    },
+    "pkg01/viewer": {
+      "network": "all",
+      "packages": [
+        "pkg02"
+      ]
+    },
+    "pkg02/viewer": {
+      "network": "all",
+      "packages": [
+        "pkg03"
+      ]
+    },
+    "pkg03/viewer": {
+      "network": "all",
+      "packages": [
+        "pkg04"
+      ]
+    },
+    "pkg04/viewer": {
+      "network": "all",
+      "packages": [
+        "pkg05"
+      ]
     }
   },
   "window": {

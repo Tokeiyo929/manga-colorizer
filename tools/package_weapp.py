@@ -132,15 +132,17 @@ def main():
         encoding="utf-8",
     )
 
-    # app.json：主包=启动页，分包各自带阅读页；启动时预下载第一个分包
+    # app.json：主包=启动页，分包各自带阅读页；逐级预热下一个分包
+    # （preloadRule 每处页面共享 2MB 限额，只够预热一个 ~1.7MB 的相邻分包）
+    preload = {"pages/viewer/viewer": {"network": "all", "packages": ["pkg00"]}}
+    for i in range(n_pkgs - 1):
+        preload[f"pkg{i:02d}/viewer"] = {"network": "all", "packages": [f"pkg{i + 1:02d}"]}
     app_json = {
         "pages": ["pages/viewer/viewer"],
         "subPackages": [
             {"root": f"pkg{i:02d}", "pages": ["viewer"]} for i in range(n_pkgs)
         ],
-        "preloadRule": {
-            "pages/viewer/viewer": {"network": "all", "packages": ["pkg00"]}
-        },
+        "preloadRule": preload,
         "window": {
             "navigationBarTitleText": "漫画上色预览",
             "navigationBarBackgroundColor": "#111111",
