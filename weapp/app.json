@@ -6,40 +6,48 @@
     {
       "root": "pkg00",
       "pages": [
-        "index"
+        "viewer"
       ]
     },
     {
       "root": "pkg01",
       "pages": [
-        "index"
+        "viewer"
       ]
     },
     {
       "root": "pkg02",
       "pages": [
-        "index"
+        "viewer"
       ]
     },
     {
       "root": "pkg03",
       "pages": [
-        "index"
+        "viewer"
       ]
     },
     {
       "root": "pkg04",
       "pages": [
-        "index"
+        "viewer"
       ]
     },
     {
       "root": "pkg05",
       "pages": [
-        "index"
+        "viewer"
       ]
     }
   ],
+  "preloadRule": {
+    "pages/viewer/viewer": {
+      "network": "all",
+      "packages": [
+        "pkg00"
+      ]
+    }
+  },
   "window": {
     "navigationBarTitleText": "漫画上色预览",
     "navigationBarBackgroundColor": "#111111",

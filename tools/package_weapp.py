@@ -33,6 +33,16 @@ PLACEHOLDER_PAGE = {
     "index.wxss": "",
 }
 
+PKG_VIEWER_ASSETS = ROOT / "tools" / "assets" / "pkg_viewer"
+
+
+def write_pkg_viewer(pkg_root: pathlib.Path, pkg: str):
+    """每个分包内嵌一份阅读页：导航进分包页面会自动下载整个分包，
+    同分包图片必定可读，绕开主包跨分包读资源的限制。"""
+    for fname in ("viewer.js", "viewer.wxml", "viewer.wxss", "viewer.json"):
+        text = (PKG_VIEWER_ASSETS / fname).read_text(encoding="utf-8")
+        (pkg_root / fname).write_text(text.replace("__PKG__", pkg), encoding="utf-8")
+
 
 def jpeg_bytes(src: pathlib.Path, width: int, quality: int) -> bytes:
     im = Image.open(src).convert("RGB")
@@ -62,12 +72,14 @@ def main():
     for old in WEAPP.glob("pkg*"):
         shutil.rmtree(old)
 
-    entries = []          # 每页 {name, pkg, orig, color}
-    pkg_sizes = {}        # pkg -> bytes
+    entries = []          # 全局清单（主包 data.js 用）
+    pkg_pages = {}        # pkg -> 本分包页清单（分包内 data.js 用，路径相对分包根）
+    pkg_starts = {}       # pkg -> 该分包第一页的全局序号
+    pkg_sizes = {}        # pkg -> 累计字节
     pkg_no, cur_count, cur_bytes = 0, 0, 0
     budget = int(args.budget * 1024 * 1024)
 
-    for name in pages:
+    for gi, name in enumerate(pages):
         orig_data = jpeg_bytes(pathlib.Path(args.input) / f"{name}.png", args.width, args.quality)
         color_data = jpeg_bytes(pathlib.Path(args.colorized) / f"{name}.png", args.width, args.quality + 2)
         size = len(orig_data) + len(color_data)
@@ -83,18 +95,34 @@ def main():
         cur_count += 1
         cur_bytes += size
         pkg_sizes[pkg] = cur_bytes
+        pkg_starts.setdefault(pkg, gi)
+        pkg_pages.setdefault(pkg, []).append({
+            "name": name, "orig": f"orig/{name}.jpg", "color": f"color/{name}.jpg",
+        })
         entries.append({
             "name": name, "pkg": pkg,
             "orig": f"{pkg}/orig/{name}.jpg", "color": f"{pkg}/color/{name}.jpg",
         })
         print(f"{name}: orig {len(orig_data)//1024}KB + color {len(color_data)//1024}KB -> {pkg}")
 
-    # 占位页（分包需要至少一个页面声明）
+    # 每个分包内嵌阅读页 + 自包含清单（导航进分包=自动下载分包；分包不 require 主包文件）
     n_pkgs = pkg_no + 1
+    pkg_map = [{"pkg": f"pkg{i:02d}", "count": len(pkg_pages[f"pkg{i:02d}"])} for i in range(n_pkgs)]
     for i in range(n_pkgs):
-        pkg_root = WEAPP / f"pkg{i:02d}"
-        for fname, content in PLACEHOLDER_PAGE.items():
-            (pkg_root / fname).write_text(content, encoding="utf-8")    # data.js
+        pkg = f"pkg{i:02d}"
+        pkg_root = WEAPP / pkg
+        write_pkg_viewer(pkg_root, pkg)
+        manifest = {
+            "total": len(entries),
+            "start": pkg_starts[pkg],
+            "pkgMap": pkg_map,
+            "pages": pkg_pages[pkg],
+        }
+        (pkg_root / "data.js").write_text(
+            "// 由 tools/package_weapp.py 生成，勿手改\n"
+            + "module.exports = " + json.dumps(manifest, ensure_ascii=False) + ";\n",
+            encoding="utf-8",
+        )    # data.js
     data_lines = ",\n".join(
         '  {{name:"{name}", pkg:"{pkg}", orig:"{orig}", color:"{color}"}}'.format(**e)
         for e in entries
@@ -104,12 +132,15 @@ def main():
         encoding="utf-8",
     )
 
-    # app.json
+    # app.json：主包=启动页，分包各自带阅读页；启动时预下载第一个分包
     app_json = {
         "pages": ["pages/viewer/viewer"],
         "subPackages": [
-            {"root": f"pkg{i:02d}", "pages": ["index"]} for i in range(n_pkgs)
+            {"root": f"pkg{i:02d}", "pages": ["viewer"]} for i in range(n_pkgs)
         ],
+        "preloadRule": {
+            "pages/viewer/viewer": {"network": "all", "packages": ["pkg00"]}
+        },
         "window": {
             "navigationBarTitleText": "漫画上色预览",
             "navigationBarBackgroundColor": "#111111",
