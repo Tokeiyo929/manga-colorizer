@@ -25,3 +25,5 @@ ci/.private/
 
 # 微信开发者工具
 weapp/project.private.config.json
+# 引擎与模型（1.1GB 第三方，留盘不入库）
+vendor/

@@ -1,0 +1,19 @@
+{
+  "translator": {
+    "translator": "original"
+  },
+  "detector": {
+    "detector": "default"
+  },
+  "ocr": {
+    "ocr": "48px_ctc"
+  },
+  "inpainter": {
+    "inpainter": "default"
+  },
+  "render": {
+    "renderer": "default",
+    "alignment": "auto",
+    "direction": "auto"
+  }
+}

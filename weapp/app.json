@@ -38,6 +38,12 @@
       "pages": [
         "viewer"
       ]
+    },
+    {
+      "root": "pkg06",
+      "pages": [
+        "viewer"
+      ]
     }
   ],
   "preloadRule": {
@@ -75,6 +81,12 @@
       "network": "all",
       "packages": [
         "pkg05"
+      ]
+    },
+    "pkg05/viewer": {
+      "network": "all",
+      "packages": [
+        "pkg06"
       ]
     }
   },
