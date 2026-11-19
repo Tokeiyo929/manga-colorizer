@@ -24,7 +24,7 @@ venv/Scripts/python -I vendor/mlc/inference.py --input input/ --output_dir outpu
 
 - 1024 比 768 明显更锐；CPU ~50s/页，**批量放后台跑**（44 页 ~40 分钟）。
 - 无空间 hint 输入，只有全局 wd14 文本向量（留空=禁用）。它油画质感好、网点→彩影、黑字白泡全保。
-- 落败留档别走回头路：mc-v2+线稿回叠（`tools/colorize_v2_enhanced.py`，输出 `zh_color`）是能打的下限；Levin 色度扩散（`tools/levin_colorize.py`）种子驱动但色带化/文字染色；mc-v2+wedge-hint composite 事故。
+- 落败留档别走回头路：mc-v2+线稿回叠（`tools/colorize_v2_enhanced.py`，输出 `zh_color`）是能打的下限；Levin 色度扩散（`tools/levin_colorize.py`）种子驱动但色带化/文字染色；mc-v2+wedge-hint composite 事故。mc-v2 使用坑：`set_image` 签名是 `apply_denoise`/`denoise_sigma`；权重路径相对 cwd，批量脚本必须 `os.chdir(vendor)`。
 
 ## 流水线五步
 
@@ -44,7 +44,7 @@ venv/Scripts/python -I vendor/mlc/inference.py --input input/ --output_dir outpu
 
 `tools/mlc_finish.py`：white_rescue（纸白提纯+白衣冷偏中和）+ 调色修正（box/盆地/掩码拉向官方色板）。spec 格式、门控、三个案例研究见 **references/finish-layer.md**——写 jobs 前必读，尤其是"盲猜坐标必错"和"盆地泄漏就砍 spec"两条。
 
-全量收尾：`venv/Scripts/python -I tools/mlc_finish.py --jobs D:/Temp/cw/paint_jobs_pilot.json --in-dir output/mlc_1024_full --out output/final_mlc_full`（不在 jobs 里的页面自动只跑 white_rescue）。
+全量收尾：`venv/Scripts/python -I tools/mlc_finish.py --jobs jobs/paint_jobs_pilot.json --in-dir output/mlc_1024_full --out output/final_mlc_full`（不在 jobs 里的页面自动只跑 white_rescue；jobs 与本项目掩码留档在 `jobs/`，掩码路径用仓库相对路径，别引 D:\Temp——临时目录会丢）。
 
 ### 5. QC 抽检 + 报告
 
@@ -67,4 +67,4 @@ venv/Scripts/python -I vendor/mlc/inference.py --input input/ --output_dir outpu
 
 ## 产出去向（可选）
 
-成品进微信小程序看图器：页面图按 1.7MB/分包，`ci/upload-miniprogram.js` 上传（**复用 outfit-scorer 的密钥**，AppID wxd40973d90aa34b31 与拍照教练小程序互覆盖），`ci/preview.js` 出预览二维码。分包铁律见 memory。
+成品进微信小程序看图器：页面图按 1.7MB/分包。上传/预览/分包铁律见 **references/weapp-subpackage.md**。
