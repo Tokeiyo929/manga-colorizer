@@ -14,19 +14,16 @@ description: 黑白漫画 AI 上色流水线：ComicWalker 官方免费源抓取
 3. **动手前先调研开源**——GitHub 找成熟项目对齐模式，不瞎摸索。本流水线的引擎和收尾层设计全部来自调研结论（vendor/ 里有源码留档）。
 4. **生成模型当主画笔，确定性几何只配当调色修正层**。watershed/种子灌色当主画笔 = "数字填色事故图"（修 5 轮每轮修 A 坏 B）；打地鼠式补墙/断言是反模式，发现就停。
 
-## 引擎定案（三方盲评 39.5 > 33.5 > 12.5）
+## 引擎
 
-主引擎 **sharky172/manga-light-colorizer**（HF，ONNX ~305MB，CC BY-NC-SA **禁商用**）：
+主引擎 **sharky172/manga-light-colorizer**（= Mobai0z0 的 v6 权重，HF ONNX ~305MB，CC BY-NC-SA **禁商用**；三方盲评 39.5 > zh_color 33.5 > Levin 12.5 后定案）。同引擎同栈的 Mobai0z0 Python 实现（`vendor/manga-colorizer-mobai/tool/colorizer_service/service.py`）是收尾层移植富矿——公式和门控参数全在它的 `docs/architecture.zh.md`。
 
-```bash
-venv/Scripts/python -I vendor/mlc/inference.py --input input/ --output_dir output/mlc_1024_full --infer-size 1024
-```
+## 两条生产原则
 
-- 1024 比 768 明显更锐；CPU ~50s/页，**批量放后台跑**（44 页 ~40 分钟）。
-- 无空间 hint 输入，只有全局 wd14 文本向量（留空=禁用）。它油画质感好、网点→彩影、黑字白泡全保。
-- 落败留档别走回头路：mc-v2+线稿回叠（`tools/colorize_v2_enhanced.py`，输出 `zh_color`）是能打的下限；Levin 色度扩散（`tools/levin_colorize.py`）种子驱动但色带化/文字染色；mc-v2+wedge-hint composite 事故。mc-v2 使用坑：`set_image` 签名是 `apply_denoise`/`denoise_sigma`；权重路径相对 cwd，批量脚本必须 `os.chdir(vendor)`。
+1. **GLM 视觉是一等公民**：区域识别、掩码生产、QC 判断、调色 spec 全由 GLM 子智能体看图产出（围裙/头发/眼睛掩码都是这么来的）；确定性代码只做数学。
+2. **单页生产分钟以内**：descreen 秒级 + 引擎 CPU ~50s + 收尾秒级。违反的方案（本地 6GB 扩散、分钟级重绘式引擎）只配当"单页 HF Space 救火"，不当量产引擎。
 
-## 流水线五步
+## 流水线六步
 
 ### 1. 抓源（已有素材跳过）
 
@@ -34,23 +31,34 @@ venv/Scripts/python -I vendor/mlc/inference.py --input input/ --output_dir outpu
 
 ### 2. 判别原稿类型
 
-先看 input 色彩分布：灰度线稿=从零上色；**已上色彩稿=重上色**，预期是"色偏校正"，QC 标准不同（对比的是"漂移"不是"有没有色"）。
+先看 input 色彩分布：灰度线稿=从零上色；**已上色彩稿=重上色**，预期是"色偏校正"，且收尾层会自动跳过 enhance/WB（彩稿墨线带肤色晕，全线中性化会把脸刷白）。
 
-### 3. 批量推理
+### 3. FFDNet 去网点预处理（必跑）
 
-见引擎命令，后台跑，数完文件数再进下一步。
+`tools/descreen_input.py`（FFDNet sigma=25，CPU 秒级/页）→ `input_descreen/`。**去噪强度是网点彩影的第一杠杆**；密集半调页（头发暗区点阵）用 sigma75 跑两遍（点阵能量 −25%，墨线只软 −12%，净赚）。引擎吃去网点后的灰度。
 
-### 4. 收尾层（必跑，不是可选）
+### 4. 批量推理
 
-`tools/mlc_finish.py`：white_rescue（纸白提纯+白衣冷偏中和）+ 调色修正（box/盆地/掩码拉向官方色板）。spec 格式、门控、三个案例研究见 **references/finish-layer.md**——写 jobs 前必读，尤其是"盲猜坐标必错"和"盆地泄漏就砍 spec"两条。
+```bash
+venv/Scripts/python -I vendor/mlc/inference.py --input input_descreen/ --output_dir output/mlc_1024_descreen --infer-size 1024
+```
 
-全量收尾：`venv/Scripts/python -I tools/mlc_finish.py --jobs jobs/paint_jobs_pilot.json --in-dir output/mlc_1024_full --out output/final_mlc_full`（不在 jobs 里的页面自动只跑 white_rescue；jobs 与本项目掩码留档在 `jobs/`，掩码路径用仓库相对路径，别引 D:\Temp——临时目录会丢）。
+1024 比 768 明显更锐；CPU ~50s/页，**批量放后台跑**（44 页 ~40 分钟）。引擎输入是灰度+SAM 空间特征+1024 维 wd14 语义向量（现全零=禁用；这是潜在的全局色调条件化入口）。落败留档别走回头路：mc-v2+线稿回叠是能打的下限；Levin 扩散色带化/文字染色；mc-v2+wedge-hint composite 事故。mc-v2 坑：`set_image` 签名是 `apply_denoise`/`denoise_sigma`；权重相对 cwd 必须 `os.chdir(vendor)`。
 
-### 5. QC 抽检 + 报告
+### 5. 收尾层（必跑，不是可选）
 
-- **数值断言（主会话自己跑）**：页边亮像素中位数=纸白是否纯白；指定区域 Lab 中位数 vs 官方色板目标；raw vs finish 的像素 diff 定位收尾层改动量（改动集中在意料外区域=调色层出事）。
-- **目检（派子智能体）**：对成品页+原稿+官彩参照（如有）快检五项——①纸白纯白（页内场景色偏可接受）②白衣无蓝染/脏染 ③色块伪影/网点染花 ④肤色自然暖 ⑤日文黑字白底未被染色。每页一行结论，最后 `VERDICT=PASS` 或 `FIX(项)`。
-- 抽样覆盖各章节；被点名的页修复后必须复验，且只重跑该页（`--pages` 参数）。
+`tools/mlc_finish.py` = white_rescue（WB+纸白+白衣救援）+ **开源移植层**（主色相填充/色度保底/cel 平涂/guided filter 收边/气泡沟槽中性，2026-11-20 调研自 Mobai0z0+ColorComic 移植，全 cv2 秒级）+ palette 调色（box/盆地/**GLM 掩码**拉固有色）。spec 格式、门控、四个案例研究见 **references/finish-layer.md**——写 jobs 前必读。
+
+```bash
+venv/Scripts/python -I tools/mlc_finish.py --jobs jobs/paint_jobs_pilot.json \
+    --in-dir output/mlc_1024_descreen --gray-dir input_descreen --out output/final_mlc_v4
+```
+
+### 6. QC 抽检 + 报告
+
+- **数值断言（主会话自己跑）**：掩码区 Lab 中位数 vs 目标色；页边纸白；高频色度能量（网点点阵残留度量）；raw vs finish 像素 diff 定位改动落点。
+- **目检（派子智能体）**：快检八项 rubric——固有色/20 语义/15 结构/15 网点/10 纸白白衣/10 肤色/10 文字/10 观感/10，按"付费读者心态"打绝对分。**读图纪律：每实例 ≤12 张、别读存量图**（历史图片 >32 会拒绝服务）。
+- 抽样覆盖各章节；被点名的页修复后必须复验，且只重跑该页。
 
 ## 官方色板（本项目作品）
 
