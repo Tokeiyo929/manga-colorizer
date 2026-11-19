@@ -4,10 +4,15 @@
 
 ```bash
 venv/Scripts/python -I tools/mlc_finish.py --jobs <jobs.json> [--pages ch01_p001 ...] \
-    --in-dir output/mlc_1024_full --out output/final_mlc_full
+    --in-dir output/mlc_1024_descreen --gray-dir input_descreen --out output/final_mlc_vN
 ```
 
 不在 jobs 里的页面自动只跑 white_rescue（`--rescue-only` 强制全部如此）。**jobs 里没有的页 job=None，取 palette 前要判空**（修过一次 NoneType 崩溃）。
+
+**页型分流（2026-11-20 定稿）**：sat 门控判据**必须从原稿算**（`input/<页>.png`）——引擎输出永远是彩色的（灰度页输出 HSV sat≈22-27），拿它判定会把所有灰度页误判成彩稿，enhance 层曾因此整轮静默失效（v4/v5 的提升实际全来自 descreen+掩码，发现于 v6）。分流结果：
+
+- **灰稿页**（sat<8）：引擎输出 + white_rescue(WB) + enhance 移植层 + palette。
+- **彩稿页**（sat≥8，preserve）：**直接采用官方原稿彩图**，只做页边纸白清理（`paper_only=True`）——引擎重上色必然漂移（官方粉格围裙被画成灰格），官方色即标准答案；白衣中和不跑（会把低饱和粉当纸吃掉发饰/装饰面板），palette 也不跑（spec 全是为引擎漂移设计的，套官方图反而扭曲固有色，实测一条 spec 改掉 8.5% 页面）。`--no-preserve` 可回退引擎输出路径做对比。
 
 ## white_rescue（每页自动跑）
 
@@ -15,6 +20,9 @@ venv/Scripts/python -I tools/mlc_finish.py --jobs <jobs.json> [--pages ch01_p001
 
 1. **纸白**：原稿灰度近白（L≥234）且连通页边 → 强制纯白（治模型暖偏/冷偏）。
 2. **封闭近白（白衣）**：色度弱则拉回中性 + 冷偏支（只杀 b<128 蓝方向，b_cold≥8 全杀；总色度 C≥18 的强彩不碰，保留有意的浅彩）。门限来自 qc 实测（衬衫蓝染 b_cold 21-29），不是拍脑袋。
+3. `paper_only=True`：只做 1 不做 2（彩稿 preserve 页专用）。
+
+**QC 量 diff 时别用「任一通道非零」**：Lab→BGR 往返有 ±1 噪声，全页误报 50%+；用 Δ>3 起步。
 
 ## jobs 文件格式
 
@@ -84,6 +92,15 @@ ch05_p002 头发盆地占页 13.8%、bbox 纵贯全页（种子落在连通区�
 **网点点阵**：收尾层治不了（模型已把点画进彩图），必须 descreen 预处理+重推理。`tools/descreen_input.py`（FFDNet sigma25 默认）；密集暗部点阵（头发里）sigma25 无效，**sigma75 跑两遍**（点阵高频能量 −25%，墨线 −12%，净赚）。度量：发区掩码内高频亮度/色度能量 p50/p90。
 
 **盲评 rubric**（绝对分，付费读者心态）：固有色/20 语义/15 结构/15 网点/10 纸白白衣/10 肤色/10 文字/10 观感/10。基线四页 68.75 → v4 82.8（descreen+掩码），系统性残留=模型原生（白高光→金发块、玻璃珠眼），收尾层别去碰。
+
+### 案例 5：门控判据必须取自原稿，preserve 直接用官方图（2026-11-20，v6）
+
+两个连环坑，都栽在「拿处理过的产物当判据」：
+
+1. **sat 门控用引擎输出算**：引擎输出永远是彩色的（灰度页输出 HSV sat≈22-27），`sat<8` 判彩稿的门控把所有灰度页误判成彩稿——enhance 移植层自门控引入起**整轮静默失效**，此前把提升归因给了它（实际全来自 descreen+掩码）。v6 又因同门控误杀 palette。教训：**判据永远用未加工的原稿**。
+2. **彩稿 preserve 先是用了引擎输出**（注释写「直接用原稿彩图」代码却读引擎输出），QC 又发现白衣中和把官方低饱和粉（发饰/装饰面板）当纸吃白、palette spec 套官方图把固有色拉偏（一条背景 spec 改 8.5% 页面）。终态：preserve = 官方原稿 + `paper_only` 纸白，**enhance/palette 全跳过**——官方色即标准答案，任何为引擎漂移设计的修正层都不该碰它。
+
+验证手法：改动归因逐 spec 增量 diff；真改动量用 Δ>3（Lab 往返 ±1 噪声会虚报 50%+）。修后灰度页目检 4/4 PASS（88.4→89.7），ch01 对官方原图 Δ>3 仅 paper 区（paper 外 0.2%）。
 
 ## 数值验证模板
 

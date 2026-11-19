@@ -74,8 +74,11 @@ def hex2lab(h):
     return lab  # L,a,b (cv2 8bit 尺度)
 
 
-def white_rescue(out, gray, wb=True):
-    """纸白强制纯白；封闭近白前景弱色度归中性。out/gray 均 BGR/灰 uint8。"""
+def white_rescue(out, gray, wb=True, paper_only=False):
+    """纸白强制纯白；封闭近白前景弱色度归中性。out/gray 均 BGR/灰 uint8。
+
+    paper_only=True 只做页边纸白（彩稿官方原图用：低饱和粉是其固有
+    色，封闭近白中和会把发饰/装饰面板吃白，2026-11-20 QC 实锤）。"""
     lab_o = cv2.cvtColor(out, cv2.COLOR_BGR2LAB).astype(np.float64)
     # 原稿灰度 → 近白判定（灰度≈Lab L 对灰度图成立）
     near = gray >= NEAR_WHITE_L
@@ -98,6 +101,9 @@ def white_rescue(out, gray, wb=True):
             lab_o[..., 2] -= db * WB_KEEP
     # 纸白 → 纯白
     lab_o[paper] = [255.0, 128.0, 128.0]
+    if paper_only:
+        return cv2.cvtColor(np.clip(lab_o, 0, 255).astype(np.uint8),
+                            cv2.COLOR_LAB2BGR)
     # 封闭近白：门限 = 纸白色度中位数(模型暖偏) + 1.5, clamp [2.5, 8]，窄门限 +2
     c_all = np.sqrt((lab_o[..., 1] - 128) ** 2 + (lab_o[..., 2] - 128) ** 2)
     bias = float(np.median(c_all[paper])) if paper.any() else 3.4
@@ -422,6 +428,8 @@ def main():
                     help="结构参考灰度目录（descreen 页传 input_descreen，enhance 层用）")
     ap.add_argument("--no-enhance", action="store_true",
                     help="关闭开源移植层（主色相填充/色度保底/cel平涂/guided filter/气泡沟槽中性）")
+    ap.add_argument("--no-preserve", action="store_true",
+                    help="关闭彩稿保色模式（默认彩稿输入直接用原稿彩图+纸白清理，不重上色）")
     args = ap.parse_args()
 
     jobs = {j["page"]: j for j in json.loads(
@@ -438,15 +446,30 @@ def main():
         if src is None or gray is None:
             print(f"跳过 {name}: 缺文件")
             continue
-        # 彩稿输入（重上色页）跳过 WB/enhance 层：墨线带肤色晕，全线中性化/
-        # 区域平涂会把脸刷白（2026-11-20 实测 ch01 回归）；彩稿的缺陷是色相
-        # 漂移，归 palette 调色管。灰度判定：HSV 饱和度均值 <8
-        sat = cv2.cvtColor(src, cv2.COLOR_BGR2HSV)[..., 1].mean()
-        gray_input = sat < 8  # 彩稿页跳过 WB（纸白采样不纯）与 enhance 层
-        out = white_rescue(src, gray, wb=gray_input)
-        if not args.no_enhance and gray_input:
-            out = enhance_passes(out, gray)
-        palette = [] if (args.rescue_only or job is None) else (job.get("palette") or [])
+        # 彩稿输入（重上色页）：原稿就是官方配色，重上色必然漂移（2026-11-20
+        # 终评最大失分项）——preserve 模式直接用原稿彩图，只做纸白清理。
+        # sat 必须从原稿算：引擎输出永远是彩色的（灰度页输出 sat≈22-27），
+        # 拿它判定会把所有灰度页误判成彩稿——enhance 层因此整轮失效过
+        # （2026-11-20 实锤），门控判据永远用原稿。
+        src0 = cv2.imread(str(ROOT / "input" / f"{name}.png"))
+        sat = (cv2.cvtColor(src0, cv2.COLOR_BGR2HSV)[..., 1].mean()
+               if src0 is not None else 0.0)
+        gray_input = sat < 8
+        preserve = (not gray_input) and not args.no_preserve
+        if preserve:
+            # 彩稿重上色页：官方配色就是标准答案，引擎重上色必然漂移
+            # （实测围裙官方粉格被重上色成灰格）——直接采用原稿彩图，
+            # 只做页边纸白清理；白衣中和不跑（会把低饱和粉当纸吃），
+            # palette 也不跑（spec 全是为引擎漂移设计的，套官方图反而
+            # 扭曲固有色，2026-11-20 QC 实锤 spec6 一条改掉 8.5% 页面）。
+            base = src0 if src0 is not None else src
+            out = white_rescue(base, gray, wb=False, paper_only=True)
+        else:
+            out = white_rescue(src, gray, wb=gray_input)
+            if not args.no_enhance and gray_input:
+                out = enhance_passes(out, gray)
+        palette = ([] if (args.rescue_only or job is None or preserve)
+                   else (job.get("palette") or []))
         if palette and job is not None:
             if any("basins" in s for s in palette):
                 masks = basin_masks(job, name)
