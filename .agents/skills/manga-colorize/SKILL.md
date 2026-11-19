@@ -51,7 +51,7 @@ venv/Scripts/python -I vendor/mlc/inference.py --input input_descreen/ --output_
 
 ```bash
 venv/Scripts/python -I tools/mlc_finish.py --jobs jobs/paint_jobs_pilot.json \
-    --in-dir output/mlc_1024_descreen --gray-dir input_descreen --out output/final_mlc_v4
+    --in-dir output/mlc_1024_descreen --gray-dir input_descreen --out output/final_mlc_v6
 ```
 
 ### 6. QC 抽检 + 报告

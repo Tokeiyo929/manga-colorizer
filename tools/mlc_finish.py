@@ -127,6 +127,23 @@ def white_rescue(out, gray, wb=True, paper_only=False):
     k = k * np.clip((18.0 - c_all) / 6.0, 0, 1)
     k[~enclosed] = 0.0
     lab_o[..., 2] = b_ch + (128 - b_ch) * k
+    # 封闭区域中调冷偏抑制（白布阴影偏冷灰，2026-11-20 QC 连续扣分项）：
+    # 墨线包围区的中调（L 140-240 渐变窗、C<16、蓝偏）部分去蓝 0.6——
+    # 暖侧（肤色 b≥128）与主文字（L<140）天然不在窗内
+    ink = cv2.dilate((gray <= 100).astype(np.uint8),
+                     cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))).astype(bool)
+    _, rc = cv2.connectedComponents((~ink).astype(np.uint8), connectivity=4)
+    rband = np.zeros_like(rc)
+    rband[0, :] = rband[-1, :] = rband[:, 0] = rband[:, -1] = 1
+    rborder = set(int(v) for v in np.unique(rc[(rband > 0) & (rc > 0)]))
+    region = ~np.isin(rc, list(rborder))
+    Lc = lab_o[..., 0]
+    cold2 = (np.clip((126.0 - lab_o[..., 2]) / 4.0, 0, 1)
+             * np.clip((16.0 - c_all) / 6.0, 0, 1)
+             * np.clip((Lc - 140.0) / 20.0, 0, 1)
+             * np.clip((240.0 - Lc) / 20.0, 0, 1))
+    cold2[~region] = 0.0
+    lab_o[..., 2] = lab_o[..., 2] + (128 - lab_o[..., 2]) * (0.6 * cold2)
     # 有色前景白 L 压低（Mobai rescue_dl=16）：留色的白衣降 L，免得读成纸
     keep_img = scale * enclosed
     lab_o[..., 0] -= _RESCUE_DL * keep_img * _smoothstep(244.0, 252.0, lab_o[..., 0])
@@ -186,8 +203,10 @@ def palette_enforce(out, masks, spec):
         k = np.ones((dil * 2 + 1, dil * 2 + 1), np.uint8)
         mask = cv2.dilate(mask.astype(np.float32), k).astype(np.float64)
     mask = (mask > 0).astype(np.float64)
-    # 羽化随掩码面积自适应：小掩码（虹膜~1.5k px）σ6 会把内部强度吃光
-    sigma = min(6.0, max(1.5, (mask.sum() / np.pi) ** 0.5 / 6.0))
+    # 羽化随掩码面积自适应：小掩码（虹膜~1.5k px）σ6 会把内部强度吃光。
+    # 发丝状掩码即使面积大也全是"边"（σ6 稀释到有效强度 ~0.5，发顶拉不
+    # 动残留棕黄，2026-11-20 实锤）——spec 可用 feather 强制覆盖。
+    sigma = spec.get("feather") or min(6.0, max(1.5, (mask.sum() / np.pi) ** 0.5 / 6.0))
     mask = cv2.GaussianBlur(mask, (0, 0), sigma)
     m2 = np.clip(mask * strength, 0, 1)
     hw = spec.get("hue_window")  # 只改指定 Lab 色相带（防误伤皮肤/头发）
@@ -213,7 +232,13 @@ def palette_enforce(out, masks, spec):
     lab_o[..., 1] = lab_o[..., 1] * (1 - m2) + (128 + da) * m2
     lab_o[..., 2] = lab_o[..., 2] * (1 - m2) + (128 + db) * m2
     if not spec.get("keep_l"):  # 纯去饱和模式不动亮度（治白衣阴影冷染）
-        lab_o[..., 0] = lab_o[..., 0] + (tgt[0] - lab_o[..., 0]) * 0.35 * m2
+        l_mix = spec.get("l_mix", 0.35)
+        lab_o[..., 0] = lab_o[..., 0] + (tgt[0] - lab_o[..., 0]) * l_mix * m2
+    hfd = spec.get("hf_smooth_l")  # 掩码内 L 双边平滑：杀网点残余周期，保边
+    if hfd:
+        Lc = lab_o[..., 0]
+        Lf = cv2.bilateralFilter(Lc.astype(np.float32), int(hfd), 12.0, 5.0)
+        lab_o[..., 0] = Lc * (1 - m2) + Lf.astype(np.float64) * m2
     return cv2.cvtColor(np.clip(lab_o, 0, 255).astype(np.uint8),
                         cv2.COLOR_LAB2BGR)
 
