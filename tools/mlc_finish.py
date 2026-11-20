@@ -74,11 +74,12 @@ def hex2lab(h):
     return lab  # L,a,b (cv2 8bit 尺度)
 
 
-def white_rescue(out, gray, wb=True, paper_only=False):
+def white_rescue(out, gray, wb=True, paper_only=False, cold2=True):
     """纸白强制纯白；封闭近白前景弱色度归中性。out/gray 均 BGR/灰 uint8。
 
     paper_only=True 只做页边纸白（彩稿官方原图用：低饱和粉是其固有
-    色，封闭近白中和会把发饰/装饰面板吃白，2026-11-20 QC 实锤）。"""
+    色，封闭近白中和会把发饰/装饰面板吃白，2026-11-20 QC 实锤）。
+    cold2=False 关闭墨线包围区中调冷偏抑制（消融实验用）。"""
     lab_o = cv2.cvtColor(out, cv2.COLOR_BGR2LAB).astype(np.float64)
     # 原稿灰度 → 近白判定（灰度≈Lab L 对灰度图成立）
     near = gray >= NEAR_WHITE_L
@@ -138,12 +139,12 @@ def white_rescue(out, gray, wb=True, paper_only=False):
     rborder = set(int(v) for v in np.unique(rc[(rband > 0) & (rc > 0)]))
     region = ~np.isin(rc, list(rborder))
     Lc = lab_o[..., 0]
-    cold2 = (np.clip((126.0 - lab_o[..., 2]) / 4.0, 0, 1)
-             * np.clip((16.0 - c_all) / 6.0, 0, 1)
-             * np.clip((Lc - 140.0) / 20.0, 0, 1)
-             * np.clip((240.0 - Lc) / 20.0, 0, 1))
-    cold2[~region] = 0.0
-    lab_o[..., 2] = lab_o[..., 2] + (128 - lab_o[..., 2]) * (0.6 * cold2)
+    ck = (np.clip((126.0 - lab_o[..., 2]) / 4.0, 0, 1)
+          * np.clip((16.0 - c_all) / 6.0, 0, 1)
+          * np.clip((Lc - 140.0) / 20.0, 0, 1)
+          * np.clip((240.0 - Lc) / 20.0, 0, 1))
+    ck[~region] = 0.0
+    lab_o[..., 2] = lab_o[..., 2] + (128 - lab_o[..., 2]) * (0.0 if not cold2 else 0.6 * ck)
     # 有色前景白 L 压低（Mobai rescue_dl=16）：留色的白衣降 L，免得读成纸
     keep_img = scale * enclosed
     lab_o[..., 0] -= _RESCUE_DL * keep_img * _smoothstep(244.0, 252.0, lab_o[..., 0])
@@ -455,6 +456,8 @@ def main():
                     help="关闭开源移植层（主色相填充/色度保底/cel平涂/guided filter/气泡沟槽中性）")
     ap.add_argument("--no-preserve", action="store_true",
                     help="关闭彩稿保色模式（默认彩稿输入直接用原稿彩图+纸白清理，不重上色）")
+    ap.add_argument("--no-cold2", action="store_true",
+                    help="关闭墨线包围区中调冷偏抑制（消融实验用）")
     args = ap.parse_args()
 
     jobs = {j["page"]: j for j in json.loads(
@@ -490,8 +493,15 @@ def main():
             base = src0 if src0 is not None else src
             out = white_rescue(base, gray, wb=False, paper_only=True)
         else:
-            out = white_rescue(src, gray, wb=gray_input)
-            if not args.no_enhance and gray_input:
+            out = white_rescue(src, gray, wb=gray_input,
+                               cold2=not args.no_cold2)
+            # enhance 移植层只在有 palette 指令的页启用：cel 平涂/主色相
+            # 填充会把无调色方向页的引擎原色抹闷（消融实验 ch03_p001 彩度
+            # 3.65→1.31，-64%，2026-11-20 用户目检+消融实锤）；有 palette
+            # 的页后续会重新拉色，才配得上这套色管理
+            wants_enhance = (not args.no_enhance and gray_input
+                             and job is not None and (job.get("palette") or []))
+            if wants_enhance:
                 out = enhance_passes(out, gray)
         palette = ([] if (args.rescue_only or job is None or preserve)
                    else (job.get("palette") or []))
