@@ -27,3 +27,9 @@ ci/.private/
 weapp/project.private.config.json
 # 引擎与模型（1.1GB 第三方，留盘不入库）
 vendor/
+
+# B 站登录凭证，永不入库
+data/
+# 摘除/重采样中间图
+input_descreen*/
+input_raw3/
